@@ -34,6 +34,13 @@ _FALLBACK_AREA_RATIO = 0.10    # bbox fallback minimum area fraction
 _CANNY_LOW = 50
 _CANNY_HIGH = 150
 
+# White-paper detection: a sheet is bright (high value) and nearly colorless
+# (low saturation). This separates a white page from a wooden table even when
+# the table forms a larger, cleaner rectangle in the frame.
+_PAPER_MIN_AREA_RATIO = 0.05   # paper blob must cover at least this much frame
+_PAPER_MAX_SAT = 90            # max HSV saturation (0-255) to count as "white"
+_PAPER_MIN_VAL = 130           # min HSV value (0-255) to count as "white"
+
 
 def _load_image(path: str) -> np.ndarray:
     """Load an image as a BGR numpy array, honoring EXIF orientation.
@@ -99,6 +106,45 @@ def _find_document_quad(gray: np.ndarray) -> Optional[np.ndarray]:
         if len(approx) == 4 and cv2.isContourConvex(approx):
             return approx.reshape(4, 2).astype("float32")
     return None
+
+
+def _quad_from_contour(cnt: np.ndarray) -> np.ndarray:
+    """Approximate a contour to 4 corners, falling back to its min-area rect."""
+    peri = cv2.arcLength(cnt, True)
+    for eps in (0.02, 0.03, 0.05, 0.08):
+        approx = cv2.approxPolyDP(cnt, eps * peri, True)
+        if len(approx) == 4 and cv2.isContourConvex(approx):
+            return approx.reshape(4, 2).astype("float32")
+    box = cv2.boxPoints(cv2.minAreaRect(cnt))
+    return box.astype("float32")
+
+
+def _find_paper_quad(image_bgr: np.ndarray) -> Optional[np.ndarray]:
+    """Find a white sheet of paper by brightness + low color saturation.
+
+    Returns a 4x2 array of corners in `image_bgr` coords, or None. Unlike
+    :func:`_find_document_quad`, this targets the *page* specifically, so it is
+    not fooled by a larger background rectangle (e.g. a wooden table).
+    """
+    hsv = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2HSV)
+    mask = cv2.inRange(
+        hsv,
+        (0, 0, _PAPER_MIN_VAL),
+        (180, _PAPER_MAX_SAT, 255),
+    )
+    kernel = np.ones((5, 5), np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=3)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=2)
+
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+
+    frame_area = float(image_bgr.shape[0] * image_bgr.shape[1])
+    largest = max(contours, key=cv2.contourArea)
+    if cv2.contourArea(largest) < _PAPER_MIN_AREA_RATIO * frame_area:
+        return None
+    return _quad_from_contour(largest)
 
 
 def _largest_bbox(gray: np.ndarray) -> Optional[Tuple[int, int, int, int]]:
@@ -176,7 +222,9 @@ def auto_crop(
         work = image
     gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
 
-    quad = _find_document_quad(gray)
+    quad = _find_paper_quad(work)
+    if quad is None:
+        quad = _find_document_quad(gray)
     if quad is not None:
         quad_full = quad / scale  # map detection coords back to full resolution
         result = _warp(image, quad_full)
