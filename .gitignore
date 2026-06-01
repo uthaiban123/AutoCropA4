@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+
+# PyInstaller
+build/
+dist/
+*.spec.bak
+
+# Test artifacts / outputs
+*_cropped.jpg
+*_cropped.jpeg
+*_cropped.png
+samples/output/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
