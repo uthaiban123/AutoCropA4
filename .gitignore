@@ -18,6 +18,10 @@ dist/
 *_cropped.png
 samples/output/
 
+# Real photos / company documents (use make_sample.py instead)
+samples/S__*.jpg
+samples/scan_bw.jpg
+
 # OS / IDE
 .DS_Store
 Thumbs.db
